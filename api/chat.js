@@ -1,3 +1,4 @@
+import {readiness} from '../lib/boi-readiness.mjs';
 import {EVALUATOR_VERSION} from '../lib/boi-release.mjs';
 import {hasPermission} from '../lib/boi-access.mjs';
 import {cacheKey,cachedAnswer,cacheAnswer} from '../lib/boi-cache.mjs';
@@ -102,6 +103,14 @@ export default async function handler(req,res) {
   if(refusal)return res.status(200).json({answer:refusal,classification:refusal.startsWith("A human")?"ESCALATE":"REFUSE",sources:[],externalActionExecuted:false,mode:"deterministic"});
   const authority=governanceAction(input.message);
   if(authority)return res.status(200).json({...authority,sources:[],externalActionExecuted:false,mode:'deterministic'});
+  const prepared=readiness(input);
+  if(prepared){
+    if(!hasPermission(session,'review:prepare'))return res.status(403).json({error:'REVIEWER_REQUIRED',fallback:'An assigned reviewer can prepare and export a synthetic case pack.'});
+    if(prepared.clarify)return res.json({answer:prepared.clarify,classification:'CLARIFY',mode:'deterministic',externalActionExecuted:false});
+    const {readinessFiles}=await import('../lib/boi-readiness-files.mjs');
+    const files=await readinessFiles(prepared);
+    return res.json({answer:prepared.lines.join('\n'),classification:prepared.calc.classification,mode:'deterministic',files,externalActionExecuted:false});
+  }
   if(process.env.BOI_AI_ENABLED!=="true"||process.env.BOI_AI_PRICING_CONFIRMED!=="true"||
      !process.env.OPENAI_API_KEY||!process.env.DATABASE_URL)
     return res.status(503).json({error:"LIVE_AI_NOT_CONFIGURED",fallback:"Live AI is switched off in this environment. No model call was made. For a fictional business, gather its activity, location, registration, funding purpose, quotation, contribution and cash-flow records. Use the preparation checklist and financial calculators, then export a summary for a BDSP. Use MyBOI for facility applications or the relevant intervention portal linked by iProgrammes. This is general offline guidance, not a financing decision."});
