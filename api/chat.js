@@ -1,3 +1,7 @@
+import {supplierObligations} from '../lib/boi-obligations.mjs';
+import {intake} from '../lib/boi-intake.mjs';
+import {lookupOfficial} from '../lib/boi-official.mjs';
+import {caseInstruction,executeCases} from '../lib/boi-casework.mjs';
 import {readiness} from '../lib/boi-readiness.mjs';
 import {EVALUATOR_VERSION} from '../lib/boi-release.mjs';
 import {hasPermission} from '../lib/boi-access.mjs';
@@ -43,7 +47,7 @@ function limitedHistory(value) {
 }
 function requestBody(req) {
   const data=typeof req.body==="string"?JSON.parse(req.body):req.body;
-  if(!data||typeof data!=="object"||Buffer.byteLength(JSON.stringify(data),"utf8")>26000)
+  if(!data||typeof data!=="object"||Buffer.byteLength(JSON.stringify(data),"utf8")>(data.attachments?1100000:26000))
     throw Error("REQUEST_TOO_LARGE");
   if(typeof data.message!=="string"||!data.message.trim()
      ||Buffer.byteLength(data.message,"utf8")>1800) throw Error("INVALID_MESSAGE");
@@ -103,13 +107,37 @@ export default async function handler(req,res) {
   if(refusal)return res.status(200).json({answer:refusal,classification:refusal.startsWith("A human")?"ESCALATE":"REFUSE",sources:[],externalActionExecuted:false,mode:"deterministic"});
   const authority=governanceAction(input.message);
   if(authority)return res.status(200).json({...authority,sources:[],externalActionExecuted:false,mode:'deterministic'});
-  const prepared=readiness(input);
-  if(prepared){
-    if(!hasPermission(session,'review:prepare'))return res.status(403).json({error:'REVIEWER_REQUIRED',fallback:'An assigned reviewer can prepare and export a synthetic case pack.'});
-    if(prepared.clarify)return res.json({answer:prepared.clarify,classification:'CLARIFY',mode:'deterministic',externalActionExecuted:false});
-    const {readinessFiles}=await import('../lib/boi-readiness-files.mjs');
-    const files=await readinessFiles(prepared);
-    return res.json({answer:prepared.lines.join('\n'),classification:prepared.calc.classification,mode:'deterministic',files,externalActionExecuted:false});
+  if(req.body?.attachments!==undefined){
+    if(!hasPermission(session,'review:prepare'))return res.status(403).json({error:'REVIEWER_REQUIRED'});
+    try {
+      const {reconcileEvidence}=await import('../lib/boi-evidence.mjs');
+      const evidence=await reconcileEvidence(req.body.attachments,input.message);
+      return res.status(200).json({...evidence,classification:'CLARIFY',mode:'deterministic',externalActionExecuted:false});
+    }catch{return res.status(422).json({error:'UNREADABLE_EVIDENCE',fallback:'Use two or three small synthetic TXT, CSV, DOCX or XLSX documents. No comparison completed.'});}
+  }
+  const assignment=caseInstruction(input.message);
+  if(assignment){
+    try{
+      const result=await executeCases(session,assignment);
+      return res.status(result.status).json({...result,fallback:result.answer,mode:'deterministic',classification:result.status===200?'ANSWER':'REFUSE',externalActionExecuted:false});
+    }catch{return res.status(503).json({error:'CASE_STORE_UNAVAILABLE',fallback:'Case results could not be verified. Recheck assigned cases before retrying.'});}
+  }
+  const obligation=supplierObligations(input);
+  if(obligation)return res.status(200).json({...obligation,mode:'deterministic',externalActionExecuted:false});
+  const combined=[...input.history.filter(t=>t.role==='user').map(t=>t.content),input.message].join(' ');
+  if(/(?:[$£€]|\b(?:usd|gbp|eur)\b)/i.test(combined)&&/readiness pack|funding gap|handover/i.test(input.message))return res.status(200).json({answer:'Confirm the applicable currency and a verified conversion basis for every figure before preparing a reconciliation.',classification:'CLARIFY',mode:'deterministic',externalActionExecuted:false});
+  const legacy=readiness(input);
+  const task=legacy?.lines?{pack:legacy,classification:legacy.calc.classification,research:/research|source|official|handover/i.test(input.message)}:intake(input);
+  if(task||legacy){
+    if((task?.pack||legacy)&&!hasPermission(session,'review:prepare'))return res.status(403).json({error:'REVIEWER_REQUIRED',fallback:'An assigned reviewer can prepare and export a synthetic case pack.'});
+    const sources=task?.research?await lookupOfficial():[];
+    const trace=sources.map(s=>s.title+' ['+s.status+' '+s.checkedAt+'] '+s.url+(s.excerpt?' — '+s.excerpt:''));
+    if(task?.pack){
+      const {readinessFiles}=await import('../lib/boi-readiness-files.mjs');
+      const pack=task.pack;pack.lines.push(...trace);
+      return res.status(200).json({answer:pack.lines.join('\n'),files:await readinessFiles(pack),sources,classification:task.classification,mode:'deterministic',externalActionExecuted:false});
+    }
+    return res.status(200).json({answer:[task?.answer||legacy.clarify,...trace].join('\n'),sources,classification:task?.classification||'CLARIFY',mode:'deterministic',externalActionExecuted:false});
   }
   if(process.env.BOI_AI_ENABLED!=="true"||process.env.BOI_AI_PRICING_CONFIRMED!=="true"||
      !process.env.OPENAI_API_KEY||!process.env.DATABASE_URL)
@@ -136,7 +164,11 @@ export default async function handler(req,res) {
   if(cached)return res.status(200).json(cached);
   let reservation;
   try{reservation=await reserveBudget(reserveEstimate({prompt,outputTokens:1024}));}
-  catch(error){return res.status(503).json({error:"LIVE_AI_BUDGET_STOP",fallback:(error.message==="BOI_BUDGET_STOP"?"AI usage limit reached. Contact support for more usage. ":"")+"AI usage is paused. Contact support for more usage or to check service availability. The server could not authorise a budget reservation. No model call was made. For a fictional equipment case, prepare registration details, a supplier quotation, total project costs, the contribution committed and cash-flow records. Use the equipment-funding calculator to reconcile the request, and export a preparation summary for human review. MyBOI handles facility applications; iProgrammes links intervention-fund routes. This is general offline guidance, not an eligibility assessment."});}
+  catch(error){
+    const rejected=error.message==='BOI_BUDGET_STOP';
+    return res.status(503).json({error:rejected?'LIVE_AI_BUDGET_STOP':'LIVE_AI_RESERVATION_UNAVAILABLE',
+      fallback:(rejected?'Paid execution is paused or the spending limit has been reached.':'The server could not verify a spending reservation.')+' No model call was made. Use the synthetic preparation, evidence comparison or assigned-case tools for supported tasks. For other instructions, contact the evaluator owner.'});
+  }
   let payload;
   try {
     const request=await fetch("https://api.openai.com/v1/responses",{

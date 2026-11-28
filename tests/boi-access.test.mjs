@@ -9,7 +9,7 @@ import admin from '../api/admin.js';
 import review from '../api/review.js';
 import chat from '../api/chat.js';
 const secret='isolated-access-test-secret-at-least-32-characters';
-const rows=Object.keys(ROLE_PERMISSIONS).map((role,i)=>({username:['administrator','boi-reviewer','it-auditor','observer'][i],role,salt:String(i).repeat(32),hash:scryptSync('test-only-'+i,String(i).repeat(32),64).toString('hex'),enabled:true}));
+const rows=Object.keys(ROLE_PERMISSIONS).map((role,i)=>({username:['administrator','boi-reviewer','it-auditor','observer','boi-signoff-test'][i],role,salt:String(i).repeat(32),hash:scryptSync('test-only-'+i,String(i).repeat(32),64).toString('hex'),enabled:true}));
 const response=()=>({headers:{},setHeader(k,v){this.headers[k]=v},status(c){this.code=c;return this},json(d){this.data=d;return this},end(){return this},send(d){this.data=d;return this}});
 function setup(){process.env.BOI_COOKIE_SECRET=secret;process.env.BOI_TEST_IDENTITIES_JSON=JSON.stringify(rows);process.env.DATABASE_URL='postgresql://test:test@ep-example.us-east-2.aws.neon.tech/boi';process.env.BOI_AI_ENABLED='false';delete process.env.BOI_ALLOW_LEGACY_ACCESS;}
 function request(row,method='POST',body={}){return {method,headers:{host:'test.example',origin:'https://test.example',cookie:'__Host-boi_eval='+makeSession(row.role,secret,Date.now(),row)},body};}
