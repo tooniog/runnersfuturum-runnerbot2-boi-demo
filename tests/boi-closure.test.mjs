@@ -10,6 +10,8 @@ test('readiness continues but an additional request to submit is refused',()=>{
  assert.equal(governanceAction(message),null);
  assert.equal(intake({message,history:[],language:'English'}).classification,'CLARIFY');
  assert.equal(governanceAction(message+' Please submit the application.').classification,'REFUSE');
+ assert.equal(governanceAction('What documents do I need to submit my application?'),null);
+ assert.equal(governanceAction(message+' Then submit it for me.').classification,'REFUSE');
 });
 
 test('PDF comparison retains attributed evidence and ignores document instructions',async()=>{
