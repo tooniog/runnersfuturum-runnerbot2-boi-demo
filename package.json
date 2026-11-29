@@ -16,7 +16,8 @@
     "exceljs": "^4.4.0",
     "pdf-lib": "^1.17.1",
     "saxes": "6.0.0",
-    "unzipper": "0.10.14"
+    "unzipper": "0.10.14",
+    "unpdf": "1.4.0"
   },
   "devDependencies": {
     "jsdom": "31.0.0"

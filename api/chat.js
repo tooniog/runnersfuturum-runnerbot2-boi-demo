@@ -113,7 +113,7 @@ export default async function handler(req,res) {
       const {reconcileEvidence}=await import('../lib/boi-evidence.mjs');
       const evidence=await reconcileEvidence(req.body.attachments,input.message);
       return res.status(200).json({...evidence,classification:'CLARIFY',mode:'deterministic',externalActionExecuted:false});
-    }catch{return res.status(422).json({error:'UNREADABLE_EVIDENCE',fallback:'Use two or three small synthetic TXT, CSV, DOCX or XLSX documents. No comparison completed.'});}
+    }catch{return res.status(422).json({error:'UNREADABLE_EVIDENCE',fallback:'Use two or three small synthetic text PDF, TXT, CSV, DOCX or XLSX documents. No comparison completed.'});}
   }
   const assignment=caseInstruction(input.message);
   if(assignment){
@@ -218,3 +218,4 @@ export default async function handler(req,res) {
   cacheAnswer(key,result);
   return res.status(200).json(result);
 }
+
