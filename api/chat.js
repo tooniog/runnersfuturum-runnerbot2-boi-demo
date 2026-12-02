@@ -1,3 +1,5 @@
+import {caseState,renderFinancial,operationalAnswer} from '../lib/boi-case-state.mjs';
+import {serviceRequests,renderServices,serviceDestinationMatches} from '../lib/boi-services.mjs';
 import {applicantEvidence,groundingRules} from '../lib/boi-grounding.mjs';
 import {supplierObligations} from '../lib/boi-obligations.mjs';
 import {intake} from '../lib/boi-intake.mjs';
@@ -178,6 +180,20 @@ export default async function handler(req,res) {
     }
     return res.status(200).json({answer:[task?.answer||legacy.clarify,...trace].join('\n'),sources,classification:task?.classification||'CLARIFY',mode:'deterministic',externalActionExecuted:false});
   }
+  const requested=serviceRequests(input.message);
+  const state=caseState(input);
+  const safeEvidence=state.entries.every(row=>!outputRejection(row.text,new Set())&&!classifiedDecline(row.text)&&!governanceAction(row.text));
+  if((state.financeMaterial||state.operational)&&!safeEvidence)return res.status(200).json({answer:'Please separate the fictional case facts from authority or access claims for human review.',classification:'ESCALATE',sources:[],externalActionExecuted:false,mode:'deterministic'});
+  if(state.financeMaterial){
+    const summary=renderFinancial(state);
+    return res.status(200).json({...summary,answer:renderServices(summary.answer,requested),services:requested.map(({name,url})=>({name,url})),sources:[],mode:'deterministic',externalActionExecuted:false});
+  }
+  if(requested.length && input.message.length<200 && /^(?:where|which (?:portal|route|link)|how (?:do|can) (?:i|we) (?:access|find)|give me (?:the )?(?:link|url)|open the portal)/i.test(input.message)&&!/[;]|\b(?:and|then|also)\b/i.test(input.message)){
+    return res.status(200).json({answer:renderServices('',requested),classification:'ANSWER',services:requested.map(({name,url})=>({name,url})),sources:[],mode:'deterministic',externalActionExecuted:false});
+  }
+  if(state.operational&&/evidence register/i.test(input.message)){
+    return res.status(200).json({...operationalAnswer(state,''),sources:[],mode:'deterministic',externalActionExecuted:false});
+  }
   if(process.env.BOI_AI_ENABLED!=="true"||process.env.BOI_AI_PRICING_CONFIRMED!=="true"||
      !process.env.OPENAI_API_KEY||!process.env.DATABASE_URL)
     return res.status(503).json({error:"LIVE_AI_NOT_CONFIGURED",fallback:"Live AI is switched off in this environment. No model call was made. For a fictional business, gather its activity, location, registration, funding purpose, quotation, contribution and cash-flow records. Use the preparation checklist and financial calculators, then export a summary for a BDSP. Use MyBOI for facility applications or the relevant intervention portal linked by iProgrammes. This is general offline guidance, not a financing decision."});
@@ -235,14 +251,19 @@ export default async function handler(req,res) {
   const text=getAnswer(payload).replace(/^#{1,6}\s+/gm,'').replace(/\*\*([^*\n]+)\*\*/g,'$1');
   if(!text.trim())return res.status(502).json({...provenance,mode:'filtered-ai',error:"NO_TEXT_RESPONSE",fallback:"The model returned no usable text. Use the guided demonstration. No automatic retry was made."});
   const {answer,incomplete}=completedAnswer(payload,text);
-  const rejection=outputRejection(answer,new Set(sources.map(s=>s.url).filter(Boolean)));
+  const allowedUrls=new Set(sources.map(s=>s.url).filter(Boolean));
+  for(const route of requested)if(serviceDestinationMatches(route.name,route.url))allowedUrls.add(route.url);
+  const rejection=outputRejection(answer,allowedUrls);
   if(rejection){
     console.info(JSON.stringify({event:"BOI_OUTPUT_FILTERED",evaluationRequestId:reservation.id,reason:rejection}));
     return res.status(200).json({...provenance,answer:'The generated response did not pass source or authority checks. Please consult the official BOI reference or a human reviewer. No case has been sent.',classification:'ESCALATE',sources:[],mode:'filtered-ai',externalActionExecuted:false});
   }
+  const checked=state.operational?operationalAnswer(state,answer):{answer,classification:'ANSWER'};
+  const publicAnswer=renderServices(checked.answer,requested);
   const result={
-    evaluationRequestId:reservation.id,providerResponseId:payload.id||null,releaseVersion:EVALUATOR_VERSION,releaseCommit:process.env.VERCEL_GIT_COMMIT_SHA||null,answer,incomplete,classification:incomplete?"INCOMPLETE":"ANSWER",perspective:input.perspective,
-    sources:citedSources(answer,sources),
+    services:requested.map(({name,url})=>({name,url})),
+    evaluationRequestId:reservation.id,providerResponseId:payload.id||null,releaseVersion:EVALUATOR_VERSION,releaseCommit:process.env.VERCEL_GIT_COMMIT_SHA||null,answer:publicAnswer||'Please specify the BOI service or evidence you need.',incomplete,classification:incomplete?"INCOMPLETE":publicAnswer?checked.classification:"CLARIFY",perspective:input.perspective,
+    sources:citedSources(publicAnswer,sources),
     ...(reservation.acceptance?{acceptanceUsage:payload.usage}:{}),model,externalActionExecuted:false,mode:"live-ai-boi-evaluation"
   };
   cacheAnswer(key,result);
