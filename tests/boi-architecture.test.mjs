@@ -63,3 +63,8 @@ test('matching true rows never validates an added false outcome',()=>{
 test('unrelated service navigation is independent of prior financial evidence',()=>{
  assert.equal(state('Where is GLOW?',[user('A trader owns a truck. Sales earned: NGN 600.')]).financeMaterial,false);
 });
+test('a cash reversal does not add an item to the physical stock',()=>{
+ const s=state('They refunded one of the sales in full. The item has not been returned. Revise the balances.',[user('A baker owns 22 baskets. A shop holds them on consignment at NGN 3 each. Customers paid for six. The shop has remitted nothing.')]);
+ const answer=renderFinancial(s).answer;
+ assert.match(answer,/22 − 6 = 16 units/);assert.match(answer,/NGN 15/);assert.match(answer,/Ownership after refund requires separate evidence/);
+});
