@@ -48,3 +48,18 @@ test('a property name on another asset cannot complete an evidence register',()=
  const changed=state('Correction: Tank A now has a seal record. Update the register.',[user('Tank A has a missing seal record. Tank B has a signature record.')]);
  assert.equal(changed.entries.filter(e=>e.kind==='evidence'&&e.status==='prior').length,1);
 });
+test('payment inclusive of deposit and a later return have distinct balances',()=>{
+ const history=[user('The theatre owns the lights leased to the band. Hire earned is NGN 150. The band paid NGN 240, including a refundable NGN 90 deposit.')];
+ const s=state('Switch to the band’s perspective. The theatre returned NGN 35 of the deposit. No damage assessment exists. Reconcile the balances.',history);
+ assert.match(renderFinancial(s).answer,/240 − NGN 35 = NGN 205/);
+ assert.match(renderFinancial(s).answer,/90 − NGN 35 = NGN 55/);
+ assert.match(renderFinancial(s).answer,/No damage assessment exists/);
+});
+test('matching true rows never validates an added false outcome',()=>{
+ const s=state('Sensor A lacks a trace. Sensor B has a dated test. Update the evidence register.');
+ const a=operationalAnswer(s,'Sensor A lacks a trace. Sensor B has a dated test. Sensor A passed its test.');
+ assert.doesNotMatch(a.answer,/passed its test/);
+});
+test('unrelated service navigation is independent of prior financial evidence',()=>{
+ assert.equal(state('Where is GLOW?',[user('A trader owns a truck. Sales earned: NGN 600.')]).financeMaterial,false);
+});
